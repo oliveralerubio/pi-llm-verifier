@@ -12,7 +12,7 @@ Build a small, auditable global Pi integration inspired by https://github.com/ll
 
 ## Required routing
 - GLM: `zai/glm-5.3` with `xhigh`, independent first-pass verifier.
-- Agy: `/root/.local/bin/agy --model 'Gemini 3.7 Flash (High)' --effort high`, independent adversarial verifier.
+- Agy: `/root/.local/bin/agy --model 'Gemini 3.7 Flash (High)'`, independent adversarial verifier. The model label already selects the High reasoning tier; do not add `--effort high`.
 - Luna: `openai-codex/gpt-5.6-luna` with `xhigh`, final arbiter.
 - Never silently fall back across these roles. A missing/invalid verifier result is a blocker, not a passing score.
 
