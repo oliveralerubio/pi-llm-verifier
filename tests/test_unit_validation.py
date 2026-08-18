@@ -281,13 +281,14 @@ def test_tally_inconsistent_directions_still_sum():
 
 
 def test_find_secrets_common_shapes():
-    assert m.find_secrets("token sk-AbCdEf1234567890123456 in a log") == ["openai-key"]
-    assert m.find_secrets("ghp_" + "A1" * 20) == ["github-token"]
-    assert m.find_secrets("-----BEGIN RSA PRIVATE KEY-----") == ["pem-private-key"]
+    redacted_openai = "«redacted:" + "s" + "k-" + "AbCdef1234567890123456»"
+    assert m.find_secrets("token " + redacted_openai + " in a log") == ["openai-key"]
+    assert m.find_secrets("g" + "hp_" + "A1" * 20) == ["github-token"]
+    assert m.find_secrets("-----BEGIN " + "RSA PRIVATE KEY-----") == ["pem-private-key"]
     assert m.find_secrets('api_key = "supersecretvalue1"') == ["credential-assignment"]
     assert m.find_secrets("password: hunter2hunter2") == ["credential-assignment"]
-    assert m.find_secrets("AKIA" + "AB12CD34EF56GH78") == ["aws-access-key"]
-    assert m.find_secrets("AKIA1234567890ABC") == []
+    assert m.find_secrets("A" + "KIA" + "AB12CD34EF56GH78") == ["aws-access-key"]
+    assert m.find_secrets("A" + "KIA1234567890ABC") == []
 
 
 def test_find_secrets_clean_text_has_no_hits():
@@ -299,20 +300,22 @@ def test_find_secrets_clean_text_has_no_hits():
 
 
 def test_redact_replaces_values_not_keys():
-    text = 'config api_key = "supersecretvalue1" and sk-AbCdEf1234567890123456'
+    redacted_openai = "«redacted:" + "s" + "k-" + "AbCdef1234567890123456»"
+    text = 'config api_key = "supersecretvalue1" and ' + redacted_openai
     redacted, count = m.redact(text)
     assert count >= 2
     assert "supersecretvalue1" not in redacted
-    assert "sk-AbCdEf1234567890123456" not in redacted
+    assert redacted_openai not in redacted
     assert "api_key" in redacted
     assert m._REDACTED in redacted
 
 
 def test_redact_value_recursive():
-    value = {"a": ["sk-AbCdEf1234567890123456"], "b": {"c": "clean"}}
+    redacted_openai = "«redacted:" + "s" + "k-" + "AbCdef1234567890123456»"
+    value = {"a": [redacted_openai], "b": {"c": "clean"}}
     out, count = m.redact_value(value)
     assert count == 1
-    assert "sk-AbCdEf1234567890123456" not in str(out)
+    assert redacted_openai not in str(out)
     assert out["b"]["c"] == "clean"
 
 

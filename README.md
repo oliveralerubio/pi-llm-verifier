@@ -1,111 +1,87 @@
 # Pi LLM-as-a-Verifier
 
-A bounded, read-only Pi integration inspired by [LLM-as-a-Verifier](https://github.com/llm-as-a-verifier/llm-as-a-verifier).
+A bounded, read-only Pi integration inspired by [LLM-as-a-Verifier](https://github.com/llm-as-a-verifier/llm-as-a-verifier). It has two explicit modes:
 
-This integration deliberately uses the mode `pi-discrete-judge`. The upstream library computes fine-grained rewards from token-level logprobs. Pi's hosted Luna and GLM CLI routes do not expose a documented logprob interface, so this adapter uses strict structured discrete comparisons instead. It does **not** claim logprob parity.
+| Mode | Transport | Scoring | Default |
+|---|---|---|---|
+| `pi-discrete-judge` | Pi CLI (GLM + independent Agy + Luna) | structured discrete scorecards; no token logprobs | yes |
+| `llm-verifier` | configured OpenAI-compatible HTTP | true token-level logprob expectation over A–T | no |
 
-## Routing
+Pi-hosted CLI routes remain discrete. HTTP mode is the only true-logprob mode and never downgrades when its endpoint is absent.
 
-Every non-check run requires all three independent roles:
+## Setup
 
-1. **GLM**: `zai/glm-5.3`, `xhigh`, first-pass pivot comparisons.
-2. **Agy**: `Gemini 3.7 Flash (High)` via `/root/.local/bin/agy`, adversarial pivot comparisons. The model label selects the High tier. Do not add `--effort high`.
-3. **Luna**: `openai-codex/gpt-5.6-luna`, `xhigh`, final arbiter.
-
-There is no silent fallback. Missing or invalid GLM/Agy evidence, an unavailable arbiter, material disagreement, or insufficient arbiter confidence returns `BLOCKED`, never an automatic winner.
-
-## Files
-
-- `extensions/llm-as-a-verifier.ts`: Pi extension exposing `llm_verify_candidates`.
-- `bin/pi-llm-verifier.py`: stdlib-only verifier runner and CLI.
-- `agents/llm-verifier.md`: read-only Pi role. It explicitly requires the independent Agy pass.
-- `tests/`: deterministic unit, end-to-end, and extension smoke tests. No real model calls.
-
-## Install into global Pi
-
-From this integration directory, back up the target files, then copy only the intended artifacts:
+The discrete runner needs Pi, `/root/.local/bin/agy`, and the fixed routes described in `agents/llm-verifier.md`. The full mode needs an endpoint that implements chat completions and token logprobs:
 
 ```bash
-set -eu
-stamp=$(date -u +%Y%m%dT%H%M%SZ)
-backup="$HOME/.pi/agent/backups/pi-llm-verifier-$stamp"
-mkdir -p "$backup"
-for path in extensions/llm-as-a-verifier.ts bin/pi-llm-verifier.py agents/llm-verifier.md; do
-  target="$HOME/.pi/agent/$path"
-  if [ -e "$target" ]; then
-    mkdir -p "$backup/$(dirname "$path")"
-    cp -p "$target" "$backup/$path"
-  fi
-done
-mkdir -p "$HOME/.pi/agent/extensions" "$HOME/.pi/agent/bin" "$HOME/.pi/agent/agents"
-cp -p extensions/llm-as-a-verifier.ts "$HOME/.pi/agent/extensions/llm-as-a-verifier.ts"
-cp -p bin/pi-llm-verifier.py "$HOME/.pi/agent/bin/pi-llm-verifier.py"
-chmod 0755 "$HOME/.pi/agent/bin/pi-llm-verifier.py"
-cp -p agents/llm-verifier.md "$HOME/.pi/agent/agents/llm-verifier.md"
+export PI_VERIFIER_LLM_ENDPOINT=http://localhost:8000/v1
+export PI_VERIFIER_LLM_API_KEY=...       # never printed or logged
+export PI_VERIFIER_LLM_MODEL=my-verifier
+python3 bin/pi-llm-verifier.py --mode llm-verifier --operation compare --input compare.json
 ```
 
-Pi can load the extension explicitly for a smoke test:
+The request always includes `logprobs=true` and `top_logprobs=20`. Endpoint, model, timeout, and JSON extra headers can also be supplied with `--endpoint`, `--model`, `--http-timeout`, and `--headers`. Missing configuration returns machine-readable `BLOCKED`.
 
-```bash
-pi -e "$HOME/.pi/agent/extensions/llm-as-a-verifier.ts" \
-  --no-session --no-tools --mode json -p 'Describe the llm_verify_candidates tool.'
-```
+## Operations
 
-The normal global extension discovery can be enabled separately with Pi's extension settings. This integration does not edit Pi settings or install packages automatically.
-
-## CLI input
-
-Input is a JSON object with two to six candidates by default:
-
-```json
-{
-  "task": "Fix the flaky login test without weakening assertions.",
-  "criteria": ["The root cause is addressed", "Tests are run and evidence is reported"],
-  "candidates": [
-    {"id": "glm-run", "label": "GLM run", "trajectory": "...redacted evidence..."},
-    {"id": "luna-run", "label": "Luna run", "trajectory": "...redacted evidence..."}
-  ]
-}
-```
-
-Run input validation without model calls:
-
-```bash
-python3 bin/pi-llm-verifier.py --input candidates.json --check-input
-```
-
-Run the full tournament:
+Default discrete selection:
 
 ```bash
 python3 bin/pi-llm-verifier.py --input candidates.json
 ```
 
-The command emits one JSON report to stdout and uses exit code `0` for `SELECTED`, `3` for a valid `BLOCKED` verdict, and a non-verdict error code for malformed invocation/runtime failure. Optional `--audit-dir DIR` stores redacted per-call audit files with restrictive permissions outside the reviewed repository.
+Full-fidelity selection uses criteria mappings, strings, criterion objects, or a Markdown path/name:
 
-For deterministic tests or an explicitly controlled audit harness, command templates can be overridden with `PI_VERIFIER_GLM_CMD`, `PI_VERIFIER_AGY_CMD`, and `PI_VERIFIER_LUNA_CMD`. These are argv templates, not shell scripts. Overrides do not change the required three-role semantics.
-
-The extension also applies a hard 30-minute outer wall-clock cap, independent of the runner's per-CLI timeout and the caller's abort signal.
-
-## Safety boundaries
-
-- The runner never edits, stages, commits, pushes, merges, deploys, or changes the reviewed repository.
-- Candidate input, prompts, outputs, and audit material are bounded and checked for common secret-shaped values. A secret-shaped input blocks the run instead of being sent to a model.
-- Temporary working directories are private and removed after each run. Audit copies are redacted and written `0600`.
-- JSON response schemas and score ranges are validated strictly.
-- Agy evidence is mandatory and independent. Agy failure is a blocker, not permission to use GLM twice.
-- Luna sees only validated GLM/Agy evidence and can confirm one candidate or disagree. Disagreement is `BLOCKED`.
-- A `BLOCKED` result must be reported as blocked. It must not be retried into a selection by the calling agent.
-
-## Tests
-
-```bash
-python3 -m py_compile bin/pi-llm-verifier.py tests/fixtures/fake_cli.py
-python3 -m pytest -q tests
-git diff --check
+```json
+{"task":"fix the bug","criteria":{"correctness":"The fix works","verification":"Raw tests support it"},"candidates":[{"id":"a","trajectory":"..."},{"id":"b","trajectory":"..."}],"seed":7,"pivots":2,"n_evaluations":2}
 ```
 
-The tests replace every verifier CLI with a deterministic fixture and make no network calls. The extension smoke uses Node's built-in TypeScript stripping when available.
+```bash
+python3 bin/pi-llm-verifier.py --mode llm-verifier --operation select --input select.json --cache /tmp/verifier-cache.json
+python3 bin/pi-llm-verifier.py --mode llm-verifier --operation compare --input compare.json
+python3 bin/pi-llm-verifier.py --mode llm-verifier --operation track --input track.json
+python3 bin/pi-llm-verifier.py --mode llm-verifier --operation progress --input track.json
+```
 
-## Upstream relationship
+`compare` returns both rewards, criterion/repeat evidence, source markers, usage, and cache information. `select` runs a seeded Hamiltonian ring, chooses pivots, scores only non-pivot/pivot and pivot/pivot pairs, and reports the exact count `N + k(N-k) + k(k-1)/2`. Repeated slots alternate A/B, cache keys are directed, and one prefix is warmed before bounded concurrency.
 
-The upstream project remains the reference for the probabilistic pivot-tournament and fine-grained logprob approach. This Pi adapter borrows the evidence-first ranking shape and failure discipline, but its discrete judge is a compatibility layer for Pi's available hosted model interfaces, not a reimplementation of upstream logprob scoring.
+## Evidence, images, and progress
+
+Candidates may be strings or structured steps. Structured steps preserve narration separately from raw stdout/stderr and include action, command, files, and image markers. Images accept local paths, base64/data values, and PNG/JPEG/GIF/WebP bytes. URL fetching is rejected unless `--allow-url-images` (or `PI_VERIFIER_ALLOW_URL_IMAGES=1`) is explicitly enabled. Size, count, MIME, prompt, output, history, and concurrency bounds are enforced.
+
+Progress uses the opposite scale: A means no progress and T means complete. `track` scores selected checkpoints of a finished trajectory. `ProgressTracker` and the `llm_progress_tracker` Pi tool score only the prefix currently seen, with bounded `create`, `update`, `result`, and `drop` lifecycle. Future steps are never sent during an update.
+
+## Pi tools
+
+The extension registers `llm_verify_candidates`, `llm_compare_candidates`, `llm_track_progress`, and `llm_progress_tracker`. All reports are bounded JSON. `BLOCKED` is a valid verdict and must not be converted into a winner. The verifier never edits, stages, commits, pushes, merges, or deploys a reviewed repository.
+
+Load the extension in Pi with:
+
+```bash
+pi --extension /absolute/path/to/pi-llm-verifier/extensions/llm-as-a-verifier.ts
+```
+
+The extension invokes the bundled runner with private temporary JSON input. Set `PI_LLM_VERIFIER_BIN` or `PI_LLM_VERIFIER_PYTHON` only when using a deliberately pinned installation elsewhere.
+
+## Safety and privacy
+
+Secrets are rejected before dispatch where possible and redacted in reports/audits. API keys and extra headers are never included in reports. Temporary input and audit files are private; audit output is redacted. HTTP responses are bounded and transport failures, malformed score evidence, unsupported images, and missing endpoints fail closed. Unit tests use mocks only; no real API calls are required.
+
+## Criteria files
+
+Use `criteria/TEMPLATE.md`:
+
+```markdown
+## Ground Truth Note
+Prefer observed output.
+
+## Criteria
+### Correctness {#correctness}
+Describe what high and low scores mean.
+```
+
+HTML comments are stripped, IDs are slugged and deterministically de-duplicated, and empty criteria fail clearly.
+
+## License, citation, contribution
+
+This adapter is MIT licensed; see [LICENSE](LICENSE). It is inspired by the upstream project and its A–T fine-grained reward, progress, and probabilistic pivot-tournament machinery; see the upstream repository for the original paper and implementation. Contributions should remain stdlib/dependency-light, add deterministic offline tests, preserve fail-closed behavior, and run `python3 -m pytest -q tests`, `python3 -m py_compile bin/pi-llm-verifier.py bin/pi_llm_verifier_full.py`, the Node smoke, and `git diff --check`.

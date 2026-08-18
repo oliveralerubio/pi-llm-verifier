@@ -9,10 +9,11 @@ CLIs with fixed routing:
   * Agy  'Gemini 3.7 Flash (High)'     — independent adversarial verifier
   * Luna openai-codex/gpt-5.6-luna @ xhigh — final arbiter
 
-Truthfulness boundary: this is NOT the upstream logprob-based verifier.
-Hosted CLI routes do not expose token logprobs, so judging uses structured
-discrete scores. The mode label is always "pi-discrete-judge" and logprob
-parity is never claimed.
+Truthfulness boundary: the default hosted Pi CLI route is
+"pi-discrete-judge" because those CLI routes do not expose token logprobs.
+The same runner also exposes an explicit "llm-verifier" HTTP mode, which
+requires a configured OpenAI-compatible endpoint with token logprobs and
+never silently downgrades to discrete judging.
 
 Safety contract:
   * Read-only. The only writes are to a private 0700 temp directory
@@ -39,6 +40,11 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from typing import Any
+
+_BIN_DIR = os.path.dirname(os.path.abspath(__file__))
+if _BIN_DIR not in sys.path:
+    sys.path.insert(0, _BIN_DIR)
+import pi_llm_verifier_full as full
 
 MODE = "pi-discrete-judge"
 VERSION = "1.0.0"
@@ -388,7 +394,7 @@ def parse_input(
     for index, item in enumerate(candidates_raw):
         where_i = f"input.candidates[{index}]"
         item_obj = req_object(item, where_i)
-        req_exact_keys(item_obj, where_i, {"id", "label", "trajectory"})
+        req_exact_keys(item_obj, where_i, {"id", "label", "trajectory", "steps"})
         candidate_id = req_string(item_obj.get("id"), f"{where_i}.id", max_chars=MAX_ID_CHARS)
         if not ID_PATTERN.match(candidate_id):
             raise SchemaError(
@@ -400,6 +406,11 @@ def parse_input(
         label = item_obj.get("label", candidate_id)
         label = req_string(label, f"{where_i}.label", max_chars=MAX_LABEL_CHARS)
         trajectory = item_obj.get("trajectory")
+        if trajectory is None and "steps" in item_obj:
+            try:
+                trajectory, _ = full.normalize_steps(item_obj.get("steps"))
+            except Exception as exc:
+                raise SchemaError(f"{where_i}.steps: {exc}") from exc
         if not isinstance(trajectory, str) or len(trajectory) < 1:
             raise SchemaError(f"{where_i}.trajectory: expected non-empty string")
         if len(trajectory) > max_trajectory_chars:
@@ -1349,6 +1360,102 @@ def verify(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
 
 
 # ---------------------------------------------------------------------------
+# Full-fidelity HTTP mode
+# ---------------------------------------------------------------------------
+
+def _full_report(status, reason=None, detail=None, **extra):
+    report = {"mode": full.MODE, "status": status, "winner": None,
+              "block_reason": reason, "logprob_parity": False,
+              "usage": {"requests": 0, "calls": 0, "input_tokens": 0,
+                        "cached_input_tokens": 0, "uncached_input_tokens": 0,
+                        "output_tokens": 0, "reasoning_tokens": 0,
+                        "cache_hit_rate": 0.0, "usage_reported": False}}
+    if detail: report["detail"] = str(detail)[:MAX_TEXT_FIELD_CHARS]
+    report.update(extra)
+    return report
+
+
+def _full_candidate(raw, where):
+    if not isinstance(raw, dict): raise full.FullVerifierError(BLOCK_INPUT_SCHEMA, f"{where}: expected object")
+    allowed={"id","label","trajectory","steps"}
+    extra=set(raw)-allowed
+    if extra: raise full.FullVerifierError(BLOCK_INPUT_SCHEMA, f"{where}: unknown keys {sorted(extra)}")
+    cid=raw.get("id")
+    if not isinstance(cid,str) or not ID_PATTERN.match(cid) or len(cid)>MAX_ID_CHARS:
+        raise full.FullVerifierError(BLOCK_INPUT_SCHEMA, f"{where}.id: invalid")
+    value=raw.get("trajectory", raw.get("steps"))
+    if value is None or ("trajectory" in raw and "steps" in raw):
+        raise full.FullVerifierError(BLOCK_INPUT_SCHEMA, f"{where}: require trajectory or steps")
+    try: trace, refs=full.normalize_trajectory(value)
+    except Exception as exc: raise full.FullVerifierError(BLOCK_INPUT_BOUNDS, f"{where}: {exc}") from exc
+    return {"id":cid,"label":str(raw.get("label",cid))[:MAX_LABEL_CHARS],"trajectory":trace,"_images":refs}
+
+
+def _full_texts(raw):
+    out=[]
+    def visit(x):
+        if isinstance(x,str): out.append(x)
+        elif isinstance(x,list):
+            for y in x: visit(y)
+        elif isinstance(x,dict):
+            for k,v in x.items(): visit(k); visit(v)
+    visit(raw); return out
+
+
+def verify_full(args):
+    try:
+        if args.input == "-": raw=json.loads(sys.stdin.read(), parse_constant=_reject_constant)
+        else:
+            with open(args.input,encoding="utf-8") as f: raw=json.load(f,parse_constant=_reject_constant)
+        if find_secrets("\n".join(_full_texts(raw))):
+            return _full_report("BLOCKED", BLOCK_SECRET, "secret-like input refused"), EXIT_BLOCKED
+        if not isinstance(raw,dict): raise full.FullVerifierError(BLOCK_INPUT_SCHEMA,"input must be object")
+        op=args.operation or raw.get("operation","select")
+        task=raw.get("task",raw.get("problem"))
+        if not isinstance(task,str) or not task or len(task)>MAX_TASK_CHARS: raise full.FullVerifierError(BLOCK_INPUT_SCHEMA,"task invalid")
+        criteria=raw.get("criteria")
+        if criteria is None: raise full.FullVerifierError(BLOCK_INPUT_SCHEMA,"criteria required")
+        note=raw.get("ground_truth_note",raw.get("groundTruthNote"))
+        n=int(args.n_evaluations if args.n_evaluations is not None else raw.get("n_evaluations",1))
+        n=max(1,min(n,full.MAX_REPEATS))
+        strict=not args.lenient_scores
+        if args.allow_url_images: os.environ["PI_VERIFIER_ALLOW_URL_IMAGES"]="1"
+        workers=max(1,min(int(args.max_workers or raw.get("max_workers",4)),full.MAX_WORKERS))
+        cfg=full.http_config(endpoint=args.endpoint,api_key=args.api_key,model=args.model,timeout=args.http_timeout,headers=json.loads(args.headers) if args.headers else None)
+        usage=full.TokenUsage(); backend=full.Backend(cfg,usage)
+        if args.check_input: return _full_report("INPUT_OK",None,operation=op), EXIT_SELECTED
+        if op=="compare":
+            a=_full_candidate(raw.get("candidate_a",raw.get("candidateA")),"candidate_a");b=_full_candidate(raw.get("candidate_b",raw.get("candidateB")),"candidate_b")
+            report=full.run_compare(task,a["trajectory"],b["trajectory"],criteria,images=(raw.get("images") or [])+a.get("_images",[])+b.get("_images",[]),ground_truth_note=note, n_evaluations=n,backend=backend,max_workers=workers,strict=strict)
+        elif op in ("track","progress"):
+            steps=raw.get("steps")
+            if not isinstance(steps,list) or not steps or len(steps)>full.MAX_STEPS: raise full.FullVerifierError(BLOCK_INPUT_SCHEMA,"steps invalid")
+            # `steps` is already the ordered step list. Normalize the whole
+            # list so structured step objects retain their observed stdout,
+            # stderr, commands, files, and image markers. Treating each
+            # object as a standalone trajectory loses the list context and
+            # incorrectly rejects valid structured evidence.
+            try:
+                full.normalize_steps(steps)
+            except Exception as exc:
+                raise full.FullVerifierError(BLOCK_INPUT_BOUNDS,str(exc))
+            if op=="track": report=full.run_track(task,steps,images=raw.get("images"),checkpoint_steps=raw.get("checkpoint_steps"),n_evaluations=n,backend=backend,max_workers=workers,strict=strict)
+            else: report=full.online_progress(task,steps,images=raw.get("images"),n_evaluations=n,backend=backend,max_workers=workers,strict=strict)
+        else:
+            candidates=[_full_candidate(x,f"candidates[{i}]") for i,x in enumerate(raw.get("candidates",[]))]
+            if len(candidates)<2 or len(candidates)>8: raise full.FullVerifierError(BLOCK_INPUT_SCHEMA,"need 2..8 candidates")
+            cache=full.ScoreCache(args.cache or raw.get("cache")); report=full.run_select(task,candidates,criteria,images=raw.get("images"),ground_truth_note=note,n_evaluations=n,pivots=int(args.pivots if args.pivots is not None else raw.get("pivots",2)),seed=int(args.seed if args.seed is not None else raw.get("seed",0)),cache=cache,backend=backend,max_workers=workers,on_error=args.on_error or raw.get("on_error","raise"),strict=strict)
+        report["usage"]=usage.snapshot(); report["mode"]=full.MODE; report.setdefault("logprob_parity",False)
+        return report, EXIT_SELECTED
+    except full.FullVerifierError as exc:
+        return _full_report("BLOCKED",exc.block_reason,exc.detail), EXIT_BLOCKED
+    except (ValueError,KeyError,TypeError,json.JSONDecodeError) as exc:
+        return _full_report("BLOCKED",BLOCK_INPUT_SCHEMA,str(exc)), EXIT_BLOCKED
+    except Exception as exc:
+        return _full_report("BLOCKED",BLOCK_INTERNAL,f"{type(exc).__name__}: {exc}"), EXIT_BLOCKED
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
@@ -1425,6 +1532,21 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="validate input (schema, bounds, secrets) without calling any CLI",
     )
+    parser.add_argument("--mode", choices=(MODE, full.MODE), default=MODE)
+    parser.add_argument("--operation", choices=("select", "compare", "track", "progress"), default=None)
+    parser.add_argument("--endpoint", default=None)
+    parser.add_argument("--api-key", default=None)
+    parser.add_argument("--model", default=None)
+    parser.add_argument("--http-timeout", type=float, default=None)
+    parser.add_argument("--headers", default=None)
+    parser.add_argument("--n-evaluations", type=int, default=None)
+    parser.add_argument("--pivots", type=int, default=None)
+    parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--cache", default=None)
+    parser.add_argument("--max-workers", type=int, default=4)
+    parser.add_argument("--on-error", choices=("raise", "tie"), default=None)
+    parser.add_argument("--lenient-scores", action="store_true")
+    parser.add_argument("--allow-url-images", action="store_true")
     return parser
 
 
@@ -1440,7 +1562,7 @@ def main(argv: list[str] | None = None) -> int:
     args.attempts = _clamp(args.attempts, 1, HARD_MAX_ATTEMPTS)
 
     try:
-        report, code = verify(args)
+        report, code = verify_full(args) if args.mode == full.MODE else verify(args)
     except Exception as exc:  # unexpected: still emit a machine-readable blocker
         report = {
             "mode": MODE,

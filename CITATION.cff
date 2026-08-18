@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If this adapter is useful in your research or tooling, please cite the repository."
+title: "Pi LLM-as-a-Verifier"
+type: software
+authors:
+  - family-names: Rubio
+    given-names: Oliver A.
+repository-code: "https://github.com/oliveralerubio/pi-llm-verifier"
+license: MIT
+version: 0.1.0
+date-released: 2026-08-18

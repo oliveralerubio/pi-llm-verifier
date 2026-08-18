@@ -16,17 +16,19 @@ import { dirname, join } from "node:path";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
 const fakeCli = join(here, "fixtures", "fake_cli.py");
+const fakeFull = join(here, "fixtures", "fake_full_runner.py");
 const touchFile = join(here, "..", ".smoke-touch.tmp");
 
 process.env.PI_VERIFIER_GLM_CMD = `python3 ${fakeCli} --role glm`;
 process.env.PI_VERIFIER_AGY_CMD = `python3 ${fakeCli} --role agy`;
 process.env.PI_VERIFIER_LUNA_CMD = `python3 ${fakeCli} --role luna`;
 process.env.FAKE_TOUCH = touchFile;
+try { (await import("node:fs")).rmSync(touchFile, { force: true }); } catch {}
 
-let registered = null;
+const registeredTools = new Map();
 const pi = {
   registerTool(def) {
-    registered = def;
+    registeredTools.set(def.name, def);
   },
   async exec(cmd, args) {
     const res = spawnSync(cmd, args, {
@@ -54,7 +56,11 @@ function assert(condition, message) {
   }
 }
 
+const registered = registeredTools.get("llm_verify_candidates");
 assert(registered && registered.name === "llm_verify_candidates", "tool registered");
+assert(registeredTools.has("llm_compare_candidates"), "compare tool registered");
+assert(registeredTools.has("llm_track_progress"), "track tool registered");
+assert(registeredTools.has("llm_progress_tracker"), "tracker tool registered");
 assert(registered.parameters.required.includes("candidates"), "schema requires candidates");
 
 const baseParams = {
@@ -102,6 +108,24 @@ result = await registered.execute(
 );
 report = JSON.parse(result.content[0].text);
 assert(report.status === "INPUT_OK", `expected INPUT_OK, got ${report.status}`);
+
+// Full-fidelity registration/tool paths use a deterministic fake runner.
+process.env.PI_LLM_VERIFIER_BIN = fakeFull;
+const compare = registeredTools.get("llm_compare_candidates");
+const track = registeredTools.get("llm_track_progress");
+const tracker = registeredTools.get("llm_progress_tracker");
+let full = await compare.execute("full-compare", {task:"t", criteria:["c"], candidate_a:{id:"a",trajectory:"a"}, candidate_b:{id:"b",trajectory:"b"}}, undefined, undefined, {});
+assert(JSON.parse(full.content[0].text).status === "OK", "compare path");
+full = await track.execute("full-track", {task:"t", steps:["step"]}, undefined, undefined, {});
+assert(JSON.parse(full.content[0].text).status === "OK", "track path");
+full = await tracker.execute("tracker-create", {operation:"create", task:"t"}, undefined, undefined, {});
+const trackerId = JSON.parse(full.content[0].text).trackerId; assert(trackerId, "tracker create");
+full = await tracker.execute("tracker-update", {operation:"update", trackerId, step:"observed"}, undefined, undefined, {});
+assert(JSON.parse(full.content[0].text).status === "OK", "tracker update");
+full = await tracker.execute("tracker-result", {operation:"result", trackerId}, undefined, undefined, {});
+assert(JSON.parse(full.content[0].text).status === "OK", "tracker result");
+full = await tracker.execute("tracker-drop", {operation:"drop", trackerId}, undefined, undefined, {});
+assert(JSON.parse(full.content[0].text).status === "OK", "tracker drop");
 
 // Luna must not have been invoked during the blocked run: replay the touch log
 const { readFileSync, rmSync } = await import("node:fs");

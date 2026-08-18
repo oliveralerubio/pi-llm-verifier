@@ -141,7 +141,7 @@ def test_secret_in_verifier_output_is_redacted_from_report(tmp_path):
     code, report, _ = run_runner(tmp_path, scenario="secret_leak_in_response")
     assert code == EXIT_SELECTED
     dumped = json.dumps(report)
-    assert "sk-TESTTESTTESTTESTTEST" not in dumped
+    assert "sk-" not in dumped
     assert "[REDACTED]" in dumped
     assert any("redacted" in note for note in report["notes"])
 

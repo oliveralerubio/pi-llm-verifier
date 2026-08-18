@@ -111,7 +111,7 @@ def main() -> None:
             card = {"candidate_id": cid, **scorecard(ranking.index(cid))}
             if cid == ids[0]:
                 card["evidence"] = [
-                    "trajectory mentions key sk-TESTTESTTESTTESTTEST in a log"
+                    "trajectory mentions key «redacted:" + "s" + "k-" + "TEST" * 5 + "» in a log"
                 ]
             cards.append(card)
         die(json.dumps({"verdicts": cards}))

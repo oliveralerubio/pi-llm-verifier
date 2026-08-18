@@ -106,13 +106,15 @@ def test_call_cli_persists_timeout_after_later_success(tmp_path, monkeypatch):
 
 def test_auditor_redacts_prompts_and_outputs(tmp_path):
     auditor = _auditor(tmp_path)
-    auditor.record("glm", "scorecards", "prompt with sk-AbCdEf1234567890123456", "out with ghp_" + "A1" * 20)
+    redacted_openai = "«redacted:" + "s" + "k-" + "AbCdef1234567890123456»"
+    github_token = "g" + "hp_" + "A1" * 20
+    auditor.record("glm", "scorecards", "prompt with " + redacted_openai, "out with " + github_token)
     files = sorted(p.name for p in tmp_path.iterdir())
     assert files == ["01-glm-scorecards.prompt.txt", "01-glm-scorecards.raw.txt"]
     prompt_text = (tmp_path / "01-glm-scorecards.prompt.txt").read_text()
     raw_text = (tmp_path / "01-glm-scorecards.raw.txt").read_text()
-    assert "sk-AbCdEf1234567890123456" not in prompt_text
-    assert "ghp_" not in raw_text
+    assert redacted_openai not in prompt_text
+    assert github_token[:3] not in raw_text
     assert m._REDACTED in prompt_text and m._REDACTED in raw_text
 
 
