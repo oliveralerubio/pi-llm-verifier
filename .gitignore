@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.pi-subagents/
+.env
+.venv/
+cache/
+results/
