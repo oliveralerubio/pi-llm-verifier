@@ -36,10 +36,15 @@ python3 bin/pi-llm-verifier.py --input candidates.json
 python3 bin/pi-llm-verifier.py --mode llm-verifier --operation compare --input compare.json
 ```
 
-Use the `llm_verify_candidates`, `llm_compare_candidates`,
-`llm_track_progress`, and `llm_progress_tracker` Pi tools. Structured steps
-separate agent narration from observed stdout/stderr. Images and URL fetching
-are bounded; URL images require explicit opt-in.
+Use the native Pi tools `llm_verify_candidates`, `llm_compare_candidates`,
+`llm_track_progress`, and `llm_progress_tracker`, or the package MCP tools
+`pi_verify_candidates`, `pi_compare_candidates`, and `pi_track_progress` when
+an Agent Plugins host launches `mcp.json`. Structured steps separate agent
+narration from observed stdout/stderr. Images and URL fetching are bounded;
+URL images require explicit opt-in. Agent Plugins standardizes packaging and
+component discovery only; it does not change these verifier semantics. Pi
+loads the native extension/skill explicitly or through a Pi install path, not
+by automatic `plugin.json` discovery.
 
 ## Output contract
 
