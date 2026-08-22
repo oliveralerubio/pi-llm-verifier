@@ -55,13 +55,69 @@ Progress uses the opposite scale: A means no progress and T means complete. `tra
 
 The extension registers `llm_verify_candidates`, `llm_compare_candidates`, `llm_track_progress`, and `llm_progress_tracker`. All reports are bounded JSON. `BLOCKED` is a valid verdict and must not be converted into a winner. The verifier never edits, stages, commits, pushes, merges, or deploys a reviewed repository.
 
-Load the extension in Pi with:
+Load the native integration explicitly in Pi with:
 
 ```bash
-pi --extension /absolute/path/to/pi-llm-verifier/extensions/llm-as-a-verifier.ts
+pi --extension /absolute/path/to/pi-llm-verifier/extensions/llm-as-a-verifier.ts \
+   --skill /absolute/path/to/pi-llm-verifier/skills/pi-llm-verifier
 ```
 
-The extension invokes the bundled runner with private temporary JSON input. Set `PI_LLM_VERIFIER_BIN` or `PI_LLM_VERIFIER_PYTHON` only when using a deliberately pinned installation elsewhere.
+Alternatively use the Pi package/install path supported by the installed Pi
+version, for example `pi install /absolute/path/to/pi-llm-verifier`. The native
+integration is not discovered from `plugin.json` automatically. The extension
+invokes the bundled runner with private temporary JSON input. Set
+`PI_LLM_VERIFIER_BIN` or `PI_LLM_VERIFIER_PYTHON` only when using a deliberately
+pinned installation elsewhere.
+
+## Agent Plugins and MCP package
+
+This repository also has a portable Agent Plugins 1.0.0 package. The standard
+coordinates packaging and component discovery; it does **not** standardize the
+verifier's scoring semantics, evidence requirements, or fail-closed decisions.
+Current package layout is:
+
+```text
+plugin.json                              # Agent Plugins 1.0.0 manifest
+mcp.json                                 # stdio MCP declaration
+bin/pi-llm-verifier.py                   # shared runner and scoring modes
+bin/pi-llm-verifier-mcp.py               # bounded JSON-RPC/MCP adapter
+bin/validate_plugin_package.py            # offline stdlib package check
+skills/pi-llm-verifier/SKILL.md           # portable Agent Skills contract
+agents/llm-verifier.md                    # Pi-only routing/agent role
+extensions/llm-as-a-verifier.ts          # native Pi extension
+```
+
+An Agent Plugins/MCP host should install the repository as a package and use
+its `mcp.json`. For a local checkout, validate and run the same components with:
+
+```bash
+python3 bin/validate_plugin_package.py
+# The MCP host resolves this command with cwd=${PLUGIN_ROOT}:
+./bin/pi-llm-verifier-mcp.py
+```
+
+The MCP server is stdio-only: stdout contains JSON-RPC responses and
+notifications produce no response; diagnostics are confined to stderr. It
+exposes `pi_verify_candidates`, `pi_compare_candidates`, and
+`pi_track_progress`. The MCP tools reuse the existing runner and return only
+`SELECTED`, `OK`, `INPUT_OK`, or `BLOCKED`. `llm-verifier` requires an explicit
+logprob-capable endpoint and valid token-level evidence; it never downgrades to
+`pi-discrete-judge`.
+
+Agent Plugins hosts should use the package manifests for the MCP component,
+while Pi users should continue to use explicit `--extension`/`--skill` flags or
+Pi install paths. There is no claim of automatic Agent Plugins discovery by Pi.
+
+### Credential boundary
+
+Provider endpoints, API keys, models, and optional headers are configured in
+the host environment, never in `plugin.json`, `mcp.json`, skill files, or MCP
+tool arguments. The true-logprob runner accepts `PI_VERIFIER_LLM_ENDPOINT`,
+`PI_VERIFIER_LLM_API_KEY`, `PI_VERIFIER_LLM_MODEL`, and optional
+`PI_VERIFIER_LLM_HEADERS`. The discrete route commands use
+`PI_VERIFIER_GLM_CMD`, `PI_VERIFIER_AGY_CMD`, and `PI_VERIFIER_LUNA_CMD` only
+for deliberate host/test configuration. Do not paste credential values into
+prompts, trajectories, reports, logs, or tracked files.
 
 ## Safety and privacy
 

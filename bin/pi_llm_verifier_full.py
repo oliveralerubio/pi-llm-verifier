@@ -494,29 +494,35 @@ def run_select(problem,candidates,criteria,*,images=None,ground_truth_note=None,
 
 def _progress_once(backend,problem,steps,checkpoint,images,strict):
     trace,refs=normalize_steps(steps);imgs=load_images(images+refs,allow_url=bool(os.getenv("PI_VERIFIER_ALLOW_URL_IMAGES")));p=build_progress_prompt(problem,trace,len(steps),[checkpoint],len(imgs));r=backend.score(p,imgs,f"progress-{checkpoint}");vals=extract_progress_scores(r.text,r.tokens,r.positions,1,strict=strict);return vals[0],"logprob" if r.tokens and r.positions else "text_fallback"
+def _progress_source_counts(sources):
+    counts={"logprob":0,"text_fallback":0,"missing":0}
+    for source in sources:
+        if source in counts: counts[source]+=1
+    return counts
+
 def run_track(problem,steps,*,images=None,checkpoint_steps=None,n_evaluations=1,backend=None,max_workers=4,strict=True):
     if checkpoint_steps is None: checkpoint_steps=list(range(2,len(steps))) if len(steps)>2 else list(range(1,len(steps)+1))
     if not checkpoint_steps or any(not isinstance(x,int) or x<1 or x>len(steps) for x in checkpoint_steps):raise ValueError("checkpoint_steps out of bounds")
-    images=as_image_list(images or []); reps=[]
+    images=as_image_list(images or []); reps=[]; sources=[]
     for rep in range(n_evaluations):
         row=[]
         for k in checkpoint_steps:
-            v,_=_progress_once(backend,problem,steps[:k],k,images,strict);row.append(v)
+            v,source=_progress_once(backend,problem,steps[:k],k,images,strict);row.append(v);sources.append(source)
         reps.append(row)
     scores=[sum(row[i] for row in reps)/len(reps) for i in range(len(checkpoint_steps))]
-    return {"status":"OK","mode":MODE,"steps":checkpoint_steps,"scores":scores,"per_rep_scores":reps,"final":scores[-1],"usage":backend.usage.snapshot()}
+    return {"status":"OK","mode":MODE,"steps":checkpoint_steps,"scores":scores,"per_rep_scores":reps,"final":scores[-1],"logprob_sources":_progress_source_counts(sources),"usage":backend.usage.snapshot()}
 class ProgressTracker:
     def __init__(self,problem,*,images=None,n_evaluations=1,backend=None,max_workers=4,strict=True,max_steps=MAX_STEPS):
-        self.problem=problem;self.images=as_image_list(images or []);self.n_evaluations=n_evaluations;self.backend=backend;self.max_workers=max_workers;self.strict=strict;self.max_steps=max_steps;self._steps=[];self._scores=[];self._reps=[]
+        self.problem=problem;self.images=as_image_list(images or []);self.n_evaluations=n_evaluations;self.backend=backend;self.max_workers=max_workers;self.strict=strict;self.max_steps=max_steps;self._steps=[];self._scores=[];self._reps=[];self._sources=[]
     def update(self,step,images=None):
         if len(self._steps)>=self.max_steps:raise ValueError("tracker history bound exceeded")
         self._steps.append(step); self.images.extend(as_image_list(images or [])); k=len(self._steps);row=[]
         for _ in range(self.n_evaluations):
-            v,_=_progress_once(self.backend,self.problem,self._steps,k,self.images,self.strict);row.append(v)
+            v,source=_progress_once(self.backend,self.problem,self._steps,k,self.images,self.strict);row.append(v);self._sources.append(source)
         self._reps.append(row);score=sum(row)/len(row);self._scores.append(score);return score
     def result(self):
         if not self._steps:raise ValueError("no steps tracked")
-        return {"status":"OK","mode":MODE,"steps":list(range(1,len(self._steps)+1)),"scores":list(self._scores),"per_rep_scores":[[self._reps[i][r] for i in range(len(self._steps))] for r in range(self.n_evaluations)],"final":self._scores[-1],"usage":self.backend.usage.snapshot()}
+        return {"status":"OK","mode":MODE,"steps":list(range(1,len(self._steps)+1)),"scores":list(self._scores),"per_rep_scores":[[self._reps[i][r] for i in range(len(self._steps))] for r in range(self.n_evaluations)],"final":self._scores[-1],"logprob_sources":_progress_source_counts(self._sources),"usage":self.backend.usage.snapshot()}
 
 def online_progress(problem,steps,**kwargs):
     t=ProgressTracker(problem,**kwargs)

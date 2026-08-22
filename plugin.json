@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "pi-llm-verifier",
+  "version": "0.1.0",
+  "description": "Read-only candidate verification with explicit discrete-judge and true-logprob modes.",
+  "author": {
+    "name": "Oliver A. Rubio",
+    "url": "https://github.com/oliveralerubio"
+  },
+  "homepage": "https://github.com/oliveralerubio/pi-llm-verifier#readme",
+  "repository": "https://github.com/oliveralerubio/pi-llm-verifier",
+  "license": "MIT",
+  "keywords": [
+    "verifier",
+    "llm-as-a-verifier",
+    "mcp",
+    "agent-plugins",
+    "evaluation",
+    "read-only"
+  ]
+}
