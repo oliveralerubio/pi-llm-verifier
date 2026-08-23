@@ -16,7 +16,7 @@
   "author": "Oliver A. Rubio",
   "repository": {
     "type": "git",
-    "url": "https://github.com/oliveralerubio/pi-llm-verifier.git"
+    "url": "git+https://github.com/oliveralerubio/pi-llm-verifier.git"
   },
   "homepage": "https://github.com/oliveralerubio/pi-llm-verifier#readme",
   "bugs": {

@@ -27,6 +27,7 @@ def test_pi_manifest_declares_installable_extension_and_skill():
 
     assert manifest["name"] == "pi-llm-verifier"
     assert manifest["version"]
+    assert manifest["repository"]["url"].startswith("git+https://")
     assert "pi-package" in manifest["keywords"]
     assert manifest["pi"]["extensions"] == ["./extensions/llm-as-a-verifier.ts"]
     assert manifest["pi"]["skills"] == ["./skills"]
