@@ -23,6 +23,15 @@ jobs:
       - run: python -m pytest -q tests
       - run: python -m py_compile bin/pi-llm-verifier.py bin/pi_llm_verifier_full.py
 
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm pack --dry-run --json
+
   extension:
     runs-on: ubuntu-latest
     steps:

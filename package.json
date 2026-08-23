@@ -1,0 +1,51 @@
+{
+  "name": "pi-llm-verifier",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Read-only evidence-based candidate verification for Pi",
+  "keywords": [
+    "pi-package",
+    "pi",
+    "extension",
+    "skill",
+    "verification",
+    "llm",
+    "evaluation"
+  ],
+  "license": "MIT",
+  "author": "Oliver A. Rubio",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/oliveralerubio/pi-llm-verifier.git"
+  },
+  "homepage": "https://github.com/oliveralerubio/pi-llm-verifier#readme",
+  "bugs": {
+    "url": "https://github.com/oliveralerubio/pi-llm-verifier/issues"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "pi": {
+    "extensions": [
+      "./extensions/llm-as-a-verifier.ts"
+    ],
+    "skills": [
+      "./skills"
+    ]
+  },
+  "files": [
+    "extensions/llm-as-a-verifier.ts",
+    "skills/",
+    "bin/pi-llm-verifier.py",
+    "bin/pi-llm-verifier-mcp.py",
+    "bin/pi_llm_verifier_full.py",
+    "bin/validate_plugin_package.py",
+    "criteria/",
+    "README.md",
+    "LICENSE",
+    "SECURITY.md",
+    "CITATION.cff",
+    "plugin.json",
+    "mcp.json"
+  ]
+}

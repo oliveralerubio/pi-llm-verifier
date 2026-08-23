@@ -62,12 +62,44 @@ pi --extension /absolute/path/to/pi-llm-verifier/extensions/llm-as-a-verifier.ts
    --skill /absolute/path/to/pi-llm-verifier/skills/pi-llm-verifier
 ```
 
-Alternatively use the Pi package/install path supported by the installed Pi
-version, for example `pi install /absolute/path/to/pi-llm-verifier`. The native
-integration is not discovered from `plugin.json` automatically. The extension
-invokes the bundled runner with private temporary JSON input. Set
-`PI_LLM_VERIFIER_BIN` or `PI_LLM_VERIFIER_PYTHON` only when using a deliberately
-pinned installation elsewhere.
+Alternatively use the Pi package/install path:
+
+```bash
+pi install /absolute/path/to/pi-llm-verifier
+# or, after the npm publication:
+pi install npm:pi-llm-verifier
+```
+
+The npm package is declared by `package.json` with the `pi-package` keyword and
+loads the native extension plus the portable skill. Pi installs the package
+resources, but the verifier still needs Python 3 and the configured verifier
+routes described above. The extension invokes the bundled runner with private
+temporary JSON input. Set `PI_LLM_VERIFIER_BIN` or `PI_LLM_VERIFIER_PYTHON`
+only when using a deliberately pinned installation elsewhere.
+
+### Build and publish the Pi package
+
+The package catalog at [pi.dev/packages](https://pi.dev/packages) indexes npm
+packages tagged `pi-package`. Validate the exact npm payload before publishing:
+
+```bash
+python3 -m pytest -q tests/test_pi_package.py
+npm pack --dry-run --json
+npm publish --access public
+```
+
+After publication, install the released package in a clean Pi profile and verify
+that the extension and skill load before announcing the catalog entry:
+
+```bash
+pi install npm:pi-llm-verifier
+pi list
+```
+
+Do not publish credentials, private test state, `.pi-subagents`, caches, or
+reviewed repository contents. The package includes the Python runner because
+Pi loads the extension from npm, but Python and the external verifier commands
+remain host prerequisites.
 
 ## Agent Plugins and MCP package
 
