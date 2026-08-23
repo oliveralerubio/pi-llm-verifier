@@ -1,0 +1,14 @@
+# Never publish local Python or test state.
+__pycache__/
+*/__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.pi-subagents/
+tests/
+*.sqlite3
+*.db
+*.log
+.env
+.venv/
